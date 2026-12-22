@@ -1,86 +1,53 @@
 <?php
-require_once 'functions.php';
+require 'session_config.php';
+require __DIR__ . '/connect.php';
+require_once __DIR__ . '/functions.php';
 
+$levels  = $pdo->query('SELECT LevelID, LevelName FROM level ORDER BY LevelID')->fetchAll();
+$search  = trim($_GET['q'] ?? '');
+$filter  = trim($_GET['filter'] ?? '');
+$page    = max(1, (int) ($_GET['page'] ?? 1));
+$perPage = 10;
 
-$featuredCourses = [
-    [
-        "title" => "HTML Basics",
-        "description" => "Learn the structure of web pages and how to use common HTML elements.",
-        "image" => "https://images.unsplash.com/photo-1542831371-29b0f74f9713?w=800",
-        "alt" => "HTML code displayed on a computer screen",
-        "category" => [
-            "Level" => "Beginner",
-            "Length" => "4 weeks",
-            "Type" => "Web Development"
-        ]
-    ],
-    [
-        "title" => "Introduction to CSS",
-        "description" => "Learn to style web pages with colours, spacing, layouts and responsive design.",
-        "image" => "https://images.unsplash.com/photo-1507238691740-187a5b1d37b8?w=800",
-        "alt" => "A web design workspace on a laptop",
-        "category" => [
-            "Level" => "Beginner",
-            "Length" => "5 weeks",
-            "Type" => "Web Design"
-        ]
-    ],
-    [
-        "title" => "JavaScript Basics",
-        "description" => "Make websites interactive using variables, functions and events.",
-        "image" => "https://images.unsplash.com/photo-1515879218367-8466d910aaa4?w=800",
-        "alt" => "JavaScript programming code on a monitor",
-        "category" => [
-            "Level" => "Intermediate",
-            "Length" => "6 weeks",
-            "Type" => "Programming"
-        ]
-    ],
-    [
-        "title" => "Python Fundamentals",
-        "description" => "Start programming with Python and practise problem-solving skills.",
-        "image" => "https://images.unsplash.com/photo-1526379468483-7e6c5c8f6f2d?w=800",
-        "alt" => "Programming code on a computer screen",
-        "category" => [
-            "Level" => "Beginner",
-            "Length" => "4 weeks",
-            "Type" => "Programming"
-        ]
-    ]
-];
+$where  = [];
+$params = [];
 
-$beginnerCourses = getCoursesByLevel($featuredCourses, "Beginner");
-$courseSummaries = getCourseSummaries($featuredCourses);
-$totalWeeks = getTotalWeeks($featuredCourses);
+if ($search !== '') {
+    $where[] = 'm.Title LIKE :search';
+    $params['search'] = '%' . $search . '%';
+}
+if ($filter !== '') {
+    $where[] = 'm.LevelID = :filter';
+    $params['filter'] = $filter;
+}
+
+$whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+$fromSql  = ' FROM course m';
+
+$count = $pdo->prepare('SELECT COUNT(*)' . $fromSql . $whereSql);
+$count->execute($params);
+$totalRecords = (int) $count->fetchColumn();
+$totalPages   = max(1, (int) ceil($totalRecords / $perPage));
+$page         = min($page, $totalPages);
+$offset       = ($page - 1) * $perPage;
+
+$sql = 'SELECT m.CourseID, m.Title, m.Description, m.ImageURL, m.ImageAlt,
+               m.LengthWeeks, l.LevelName'
+     . $fromSql . ' LEFT JOIN level l ON l.LevelID = m.LevelID' . $whereSql
+     . ' ORDER BY m.CourseID DESC LIMIT :limit OFFSET :offset';
+
+$stmt = $pdo->prepare($sql);
+foreach ($params as $key => $value) {
+    $stmt->bindValue(':' . $key, $value);
+}
+$stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
+$stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+$stmt->execute();
+$rows = $stmt->fetchAll();
+
+$pageTitle = 'Student Learning Platform';
+require __DIR__ . '/header.php';
 ?>
-
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Student Learning Platform</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  
-  <header>
-    <h1>Learning platform</h1>
-    <p>Learn Limitlessly</p>
-  </header>
-
-  <nav>
-    <ul>
-      <li><a href="#home">Home</a></li>
-      <li><a href="#courses">Courses</a></li>
-      <li><a href="#tutorials">Tutorials</a></li>
-      <li><a href="#goal">Our Goal</a></li>
-      <li><a href="#contact">Contact</a></li>
-    </ul>
-  </nav>
-
-  <hr>
-
 
   <main>
 
@@ -98,56 +65,65 @@ $totalWeeks = getTotalWeeks($featuredCourses);
       <h2>Popular Courses</h2>
       <p>Explore our featured courses and find a topic you would like to learn.</p>
 
+      <form method="get" action="index.php" class="search-form">
+        <input type="search" name="q" placeholder="Search"
+               value="<?= htmlspecialchars($search) ?>">
+
+        <select name="filter">
+          <option value="">All levels</option>
+          <?php foreach ($levels as $lvl): ?>
+            <option value="<?= (int) $lvl['LevelID'] ?>"
+              <?= $filter === (string) $lvl['LevelID'] ? 'selected' : '' ?>>
+              <?= htmlspecialchars($lvl['LevelName']) ?>
+            </option>
+          <?php endforeach; ?>
+        </select>
+
+        <button type="submit">Search</button>
+        <a href="index.php">Reset</a>
+      </form>
+
       <div class="course-grid">
-        <?php foreach ($featuredCourses as $course): ?>
+        <?php if (!$rows): ?>
+          <p>No records found.</p>
+        <?php endif; ?>
+
+        <?php foreach ($rows as $row): ?>
           <article class="course-card">
-            <img src="<?= htmlspecialchars($course["image"]) ?>"
-                 alt="<?= htmlspecialchars($course["alt"]) ?>">
+            <?php if (!empty($row['ImageURL'])): ?>
+              <img src="<?= htmlspecialchars($row['ImageURL']) ?>" alt="<?= htmlspecialchars($row['ImageAlt'] ?? '') ?>">
+            <?php endif; ?>
             <div class="course-card-content">
-              <span class="course-category"><?= htmlspecialchars($course["category"]["Type"]) ?></span>
-              <h3><?= htmlspecialchars($course["title"]) ?></h3>
-              <p><?= htmlspecialchars($course["description"]) ?></p>
+              <h3><?= htmlspecialchars($row['Title']) ?></h3>
+              <p><?= htmlspecialchars($row['Description'] ?? '') ?></p>
               <div class="course-meta">
-                <span><?= htmlspecialchars($course["category"]["Level"]) ?></span>
-                <span><?= htmlspecialchars($course["category"]["Length"]) ?></span>
+                <span><?= htmlspecialchars($row['LevelName'] ?? '') ?></span>
+                <span><?= htmlspecialchars(formatDuration((int) $row['LengthWeeks'])) ?></span>
+              </div>
+              <div class="course-actions">
+                <a href="edit.php?id=<?= (int) $row['CourseID'] ?>">Edit</a>
+                <a href="delete.php?id=<?= (int) $row['CourseID'] ?>">Delete</a>
               </div>
             </div>
           </article>
         <?php endforeach; ?>
       </div>
 
-      <div class="course-extra">
-        <h2>Beginner Courses</h2>
-        <p>These courses are suitable for learners who are just getting started.</p>
-        <div class="course-grid beginner-grid">
-          <?php foreach ($beginnerCourses as $course): ?>
-            <article class="course-card beginner-card">
-              <img src="<?= htmlspecialchars($course["image"]) ?>"
-                   alt="<?= htmlspecialchars($course["alt"]) ?>">
-              <div class="course-card-content">
-                <span class="course-category"><?= htmlspecialchars($course["category"]["Type"]) ?></span>
-                <h3><?= htmlspecialchars($course["title"]) ?></h3>
-                <p><?= htmlspecialchars($course["description"]) ?></p>
-                <div class="course-meta">
-                  <span><?= htmlspecialchars($course["category"]["Level"]) ?></span>
-                  <span><?= htmlspecialchars($course["category"]["Length"]) ?></span>
-                </div>
-              </div>
-            </article>
-          <?php endforeach; ?>
-        </div>
-      </div>
-
-      <div class="course-extra course-summary">
-        <h2>Course at a Glance</h2>
-        <ul>
-          <?php foreach ($courseSummaries as $summary): ?>
-            <li><?= htmlspecialchars($summary) ?></li>
-          <?php endforeach; ?>
-        </ul>
-        <p class="total-study-time">
-          Total study time: <?= $totalWeeks ?> weeks
-        </p>
+      <div class="pagination">
+        <?php
+        for ($i = 1; $i <= $totalPages; $i++) {
+            $linkParams = ['page' => $i];
+            if ($search !== '') {
+                $linkParams['q'] = $search;
+            }
+            if ($filter !== '') {
+                $linkParams['filter'] = $filter;
+            }
+            $url = 'index.php?' . http_build_query($linkParams);
+            $class = $i === $page ? ' class="current"' : '';
+            echo '<a href="' . htmlspecialchars($url) . '"' . $class . '>' . $i . '</a> ';
+        }
+        ?>
       </div>
     </section>
 
@@ -185,7 +161,7 @@ $totalWeeks = getTotalWeeks($featuredCourses);
 
   </main>
 
- 
+
 <aside>
     <h2>Learning Platform</h2>
 
@@ -228,12 +204,4 @@ $totalWeeks = getTotalWeeks($featuredCourses);
     <p>Email: <a href="learning@learingplatform.org">learning@learnershub.example</a></p>
   </section>
 
-  <hr>
-
-  <footer>
-    <p>&copy; 2026©learningplatform. All rights reserved.</p>
-    <p><a href="#">Privacy Policy</a> | <a href="#">Terms of Use</a></p>
-  </footer>
-
-</body>
-</html>
+<?php require __DIR__ . '/footer.php'; ?>
